@@ -95,7 +95,7 @@
     if (s < 86400) return Math.floor(s / 3600) + " 小时前";
     return Math.floor(s / 86400) + " 天前";
   }
-  // 依据 capabilities 判定设备形态：有可写布尔 + set_power 视为执行器
+  // 依据 capabilities 判定设备形态：有可写电源或亮度属性视为执行器
   function kindOf(dev) {
     var caps = dev.capabilities || {};
     var eps = Object.keys(caps);
@@ -104,7 +104,8 @@
       var actions = c.actions || [];
       var props = c.properties || {};
       for (var n in props) {
-        if (props[n].writable && props[n].type === "boolean" && actions.indexOf("set_power") >= 0) {
+        if (props[n].writable && ((n === "power" && actions.indexOf("set_power") >= 0) ||
+            (n === "brightness" && actions.indexOf("set_brightness") >= 0))) {
           return { key: "actuator", label: "执行器" };
         }
       }
@@ -321,7 +322,7 @@
 
   /* ---------------- 命令 ---------------- */
 
-  function sendCommand(devId, ep, prop, next) {
+  function sendCommand(devId, ep, prop, action, next) {
     var key = pkey(devId, ep, prop);
     if (state.pending[key]) { toast("上一条命令还在执行"); return; }
 
@@ -329,8 +330,8 @@
     renderAll();
 
     api.send(devId, {
-      endpoint: ep, action: "set_power",
-      params: { power: next }, timeout_ms: 5000
+      endpoint: ep, action: action,
+      params: action === "set_power" ? { power: next } : { brightness: next }, timeout_ms: 5000
     }, uuid()).then(function (res) {
       var cmd = res.data;
       var p = state.pending[key];
@@ -518,8 +519,12 @@
       var names = Object.keys(props);
       for (var j = 0; j < names.length; j++) {
         var p = props[names[j]];
-        if (p.writable && p.type === "boolean" && ((caps[ep].actions || []).indexOf("set_power") >= 0)) {
-          return { ep: ep, name: names[j] };
+        var actions = (caps[ep].actions || []);
+        if (p.writable && names[j] === "power" && p.type === "boolean" && actions.indexOf("set_power") >= 0) {
+          return { ep: ep, name: names[j], action: "set_power" };
+        }
+        if (p.writable && names[j] === "brightness" && actions.indexOf("set_brightness") >= 0) {
+          return { ep: ep, name: names[j], action: "set_brightness" };
         }
       }
     }
@@ -541,6 +546,7 @@
   }
 
   function renderDevices() {
+    if (state.brightnessListDragging) return;
     $("#devCount").textContent = state.devices.length;
     var el = $("#devList");
     if (!state.devices.length) { el.innerHTML = '<div class="empty">暂无设备</div>'; return; }
@@ -551,7 +557,9 @@
       var sw = ctrl.kind === "switch"
         ? '<button class="mini-switch' + (ctrl.on ? " on" : "") + '" data-toggle="' + esc(d.device_id) + '"' +
           (ctrl.disabled ? " disabled" : "") + ' title="' + esc(ctrl.stateText) + '" aria-label="切换 ' + esc(d.name) + ' 开关"></button>'
-        : "";
+        : (ctrl.kind === "brightness"
+          ? '<label class="mini-brightness"><input type="range" min="0" max="100" step="1" value="' + esc(ctrl.value) + '" data-brightness="' + esc(d.device_id) + '"' + (ctrl.disabled ? " disabled" : "") + '><span>' + esc(ctrl.value) + '%</span></label>'
+          : "");
       return '<div class="item' + (state.selected === d.device_id ? " active" : "") +
           (d.online ? "" : " offline") + '" data-dev="' + esc(d.device_id) + '">' +
         '<span class="dev-icon ' + kind.key + '">' + iconOf(kind) + '</span>' +
@@ -600,13 +608,19 @@
     if (!dev.online) label = "设备离线";
 
     return {
-      kind: "switch",
+        kind: target.action === "set_brightness" ? "brightness" : "switch",
       ep: target.ep,
       name: target.name,
+        action: target.action,
       on: on,
       disabled: disabled,
+        value: pending ? Number(pending.value) : Number(actual || 0),
       label: propLabel(target.name) + " · 端点 " + target.ep,
-      stateText: label
+      stateText: target.action === "set_brightness"
+        ? (pending && pending.commandId && state.commands[pending.commandId]
+          ? (STATUS_TEXT[state.commands[pending.commandId].status] || "已受理")
+          : (pending ? "已受理" : (dev.online ? "" : "设备离线")))
+        : label
     };
   }
 
@@ -624,6 +638,12 @@
   }
 
   function controlHtml(ctrl) {
+    if (ctrl.kind === "brightness") {
+      return '<div class="brightness-control"><div class="control-text"><span class="control-label">' + esc(ctrl.label) + '</span>' +
+        '<span class="control-state">' + esc(ctrl.stateText || (ctrl.value + "%")) + '</span></div>' +
+        '<input id="brightnessRange" type="range" min="0" max="100" step="1" value="' + esc(ctrl.value) + '"' +
+        (ctrl.disabled ? " disabled" : "") + '><strong id="brightnessValue">' + esc(ctrl.value) + '%</strong></div>';
+    }
     if (ctrl.kind === "switch") {
       return '<div class="control-text"><span class="control-label">' + esc(ctrl.label) + '</span>' +
         '<span class="control-state' + (ctrl.on ? " on" : "") + '">' + esc(ctrl.stateText) + '</span></div>' +
@@ -679,7 +699,18 @@
         if (!d) return;
         var c = buildControl(d);
         if (c.kind !== "switch" || c.disabled) return;
-        sendCommand(d.device_id, c.ep, c.name, !c.on);
+        sendCommand(d.device_id, c.ep, c.name, c.action, !c.on);
+      });
+      $("#heroControl").addEventListener("input", function (e) {
+        if (e.target.id !== "brightnessRange") return;
+        state.brightnessDragging = true;
+        $("#brightnessValue").textContent = e.target.value + "%";
+      });
+      $("#heroControl").addEventListener("change", function (e) {
+        if (e.target.id !== "brightnessRange") return;
+        state.brightnessDragging = false;
+        var d = findDevice(state.selected), c = d && buildControl(d);
+        if (c && c.kind === "brightness" && !c.disabled) sendCommand(d.device_id, c.ep, c.name, c.action, Number(e.target.value));
       });
 
       host.classList.remove("enter");
@@ -717,6 +748,13 @@
       var st = box.querySelector(".control-state");
       st.textContent = ctrl.stateText;
       st.classList.toggle("on", ctrl.on);
+    } else if (sameKind && ctrl.kind === "brightness") {
+      var range = $("#brightnessRange");
+      range.disabled = ctrl.disabled;
+      if (!state.brightnessDragging) range.value = ctrl.value;
+      $("#brightnessValue").textContent = (state.brightnessDragging ? range.value : ctrl.value) + "%";
+      box.querySelector(".control-label").textContent = ctrl.label;
+      box.querySelector(".control-state").textContent = ctrl.stateText || (ctrl.value + "%");
     } else if (sameKind && ctrl.kind === "readout") {
       box.querySelector(".control-label").textContent = ctrl.label;
       box.querySelector(".readout").innerHTML = esc(ctrl.value) + "<small>" + esc(ctrl.unit) + "</small>";
@@ -778,7 +816,7 @@
         '<div class="cmd-head"><span class="cmd-id">' + esc(c.command_id) + '</span>' +
         '<span class="st ' + cls + '">' + esc(STATUS_TEXT[c.status] || c.status) + '</span></div>' +
         '<div class="cmd-body">' + esc(ACTION_LABEL[c.action] || c.action) + ' · 端点 ' + esc(c.endpoint) +
-        ' · 电源=' + (c.params.power ? "开" : "关") + '</div>' +
+        ' · ' + (c.action === "set_brightness" ? "亮度 → " + c.params.brightness + "%" : "电源=" + (c.params.power ? "开" : "关")) + '</div>' +
         '<div class="flow">' + flowOf(c).map(function (f) {
           return '<span class="step ' + f.cls + '">' + esc(f.name) + '</span>';
         }).join("") + '</div>' +
@@ -874,6 +912,7 @@
   /* ---------------- 事件绑定 ---------------- */
 
   $("#devList").addEventListener("click", function (e) {
+    if (e.target.closest("[data-brightness]")) { e.stopPropagation(); return; }
     var sw = e.target.closest("[data-toggle]");
     if (sw) {
       e.stopPropagation();
@@ -881,11 +920,38 @@
       if (!d) return;
       var c = buildControl(d);
       if (c.kind !== "switch" || c.disabled) return;
-      sendCommand(d.device_id, c.ep, c.name, !c.on);
+      sendCommand(d.device_id, c.ep, c.name, c.action, !c.on);
       return;
     }
     var item = e.target.closest("[data-dev]");
     if (item) selectDevice(item.getAttribute("data-dev"));
+  });
+  $("#devList").addEventListener("pointerdown", function (e) {
+    if (e.target.closest("[data-brightness]")) state.brightnessListDragging = true;
+  });
+  window.addEventListener("pointerup", function () {
+    if (!state.brightnessListDragging) return;
+    state.brightnessListDragging = false;
+    renderDevices();
+  });
+  window.addEventListener("pointercancel", function () {
+    if (!state.brightnessListDragging) return;
+    state.brightnessListDragging = false;
+    renderDevices();
+  });
+  $("#devList").addEventListener("input", function (e) {
+    var range = e.target.closest("[data-brightness]");
+    if (!range) return;
+    e.stopPropagation();
+    range.parentNode.querySelector("span").textContent = range.value + "%";
+  });
+  $("#devList").addEventListener("change", function (e) {
+    var range = e.target.closest("[data-brightness]");
+    if (!range) return;
+    e.stopPropagation();
+    var d = findDevice(range.getAttribute("data-brightness"));
+    var c = d && buildControl(d);
+    if (c && c.kind === "brightness" && !c.disabled) sendCommand(d.device_id, c.ep, c.name, c.action, Number(range.value));
   });
 
   $("#statEvtCard").addEventListener("click", openEvents);

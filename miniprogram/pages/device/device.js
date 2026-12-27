@@ -23,7 +23,7 @@ Page({
   data: {
     ready: false,
     dev: null,
-    control: { hasSwitch: false, on: false, disabled: true, label: "", stateText: "", value: "", unit: "" },
+    control: { hasSwitch: false, hasBrightness: false, on: false, disabled: true, label: "", stateText: "", value: "", unit: "" },
     states: [],
     commands: [],
     events: [],
@@ -117,7 +117,7 @@ Page({
         status: c.status,
         statusText: STATUS_TEXT[c.status] || c.status,
         statusClass: STATUS_CLASS[c.status] || "",
-        body: c.action + " · endpoint " + c.endpoint + " · power=" + c.params.power,
+        body: fmt.commandText(c),
         errText: c.error && c.error.code ? c.error.code + " " + (c.error.message || "") : "",
         flow: flow
       };
@@ -158,9 +158,10 @@ Page({
       var props = cap.properties || {};
       Object.keys(props).forEach(function (name) {
         var p = props[name];
-        var controllable = p.writable && p.type === "boolean" &&
-          (cap.actions || []).indexOf("set_power") >= 0;
-        if (controllable && !target) target = { ep: ep, name: name, cap: cap, prop: p };
+        var actions = cap.actions || [];
+        var power = p.writable && name === "power" && p.type === "boolean" && actions.indexOf("set_power") >= 0;
+        var brightness = p.writable && name === "brightness" && actions.indexOf("set_brightness") >= 0;
+        if ((power || brightness) && !target) target = { ep: ep, name: name, action: power ? "set_power" : "set_brightness", cap: cap, prop: p };
       });
     });
 
@@ -171,6 +172,25 @@ Page({
       var shown = pending ? !!pending.value : !!actual;
       var busy = !!pending || !dev.online;
 
+      if (target.action === "set_brightness") {
+        var brightnessValue = pending ? Number(pending.value) : Number(actual || 0);
+        if (this.brightnessDragging) brightnessValue = this.brightnessDragValue;
+        var brightnessText = pending && pending.commandId && store.state.commands[pending.commandId]
+          ? (STATUS_TEXT[store.state.commands[pending.commandId].status] || "已受理")
+          : (pending ? "已受理" : (dev.online ? "" : "设备离线"));
+        this.ctrl = { ep: target.ep, name: target.name, action: target.action, value: brightnessValue, disabled: busy };
+        return {
+          hasSwitch: false,
+          hasBrightness: true,
+          on: false,
+          disabled: busy,
+          label: "亮度 · 端点 " + target.ep,
+          stateText: brightnessText,
+          value: brightnessValue,
+          unit: "%"
+        };
+      }
+
       // 文案区分「已下发」和「还在下发」，避免看起来一直卡住
       var ptext = "下发中…";
       if (pending && pending.commandId) {
@@ -179,9 +199,10 @@ Page({
         else if (pc && (pc.status === "failed" || pc.status === "expired")) ptext = "执行失败，已回滚";
       }
 
-      this.ctrl = { ep: target.ep, name: target.name, on: shown, disabled: busy };
+      this.ctrl = { ep: target.ep, name: target.name, action: target.action, on: shown, disabled: busy };
       return {
         hasSwitch: true,
+        hasBrightness: false,
         on: shown,
         disabled: busy,
         label: target.name + " · 端点 " + target.ep,
@@ -194,10 +215,11 @@ Page({
     var kv = fmt.keyValue(dev);
     this.ctrl = null;
     if (!kv) {
-      return { hasSwitch: false, on: false, disabled: true, label: "", stateText: "", value: "—", unit: "" };
+      return { hasSwitch: false, hasBrightness: false, on: false, disabled: true, label: "", stateText: "", value: "—", unit: "" };
     }
     return {
       hasSwitch: false,
+      hasBrightness: false,
       on: false,
       disabled: true,
       label: kv.name + " · 端点 " + kv.endpoint,
@@ -225,6 +247,31 @@ Page({
         icon: "none",
         duration: 2500
       });
+      that.render();
+    });
+  },
+
+  onBrightnessChanging: function (e) {
+    this.brightnessDragging = true;
+    this.brightnessDragValue = Number(e.detail.value);
+    this.setData({ "control.value": this.brightnessDragValue });
+  },
+
+  onBrightnessChange: function (e) {
+    this.brightnessDragging = false;
+    var value = Number(e.detail.value);
+    this.brightnessDragValue = value;
+    if (!this.ctrl) return;
+    if (this.ctrl.disabled) {
+      wx.showToast({ title: "命令执行中，请稍候", icon: "none", duration: 1200 });
+      this.render();
+      return;
+    }
+    var that = this;
+    store.sendBrightness(this.deviceId, this.ctrl.ep, this.ctrl.name, value).then(function () {
+      setTimeout(function () { that.syncNow(); }, 1500);
+    }).catch(function (err) {
+      wx.showToast({ title: (err.code || "失败") + "：" + (err.message || ""), icon: "none", duration: 2500 });
       that.render();
     });
   }

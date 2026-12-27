@@ -50,7 +50,7 @@
           <text class="tag {{item.proto}}">{{item.proto}}</text>
         </view>
         <view class="row item-sub">
-          <text class="chip">{{item.keyText}}</text>
+          <text class="chip">{{item.kind}} · {{item.keyText}}</text>
           <text class="muted">{{item.online ? '在线' : '离线'}} · {{item.ago}}</text>
         </view>
         <view class="row item-sub">

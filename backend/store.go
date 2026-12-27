@@ -391,13 +391,7 @@ func (s *Store) ApplyEvent(ev *Event) (*Device, error) {
 		if epCap.Properties == nil {
 			epCap.Properties = map[string]PropertyCapability{}
 		}
-		if _, exists := epCap.Properties[prop]; !exists {
-			propertyCap, action := inferPropertyCapability(prop, val)
-			epCap.Properties[prop] = propertyCap
-			if action != "" && !contains(epCap.Actions, action) {
-				epCap.Actions = append(epCap.Actions, action)
-			}
-		}
+		upgradeCapabilityProperty(&epCap, prop, val)
 		caps[ep] = epCap
 		capsRaw, _ := json.Marshal(caps)
 
@@ -478,8 +472,7 @@ func edgeDeviceName(deviceID, protocol string) string {
 	}
 }
 
-// inferPropertyCapability 由动态属性名和首个上报值推导只读能力；仅 power 属性
-// 声明 set_power，其余动作保持未授权。
+// inferPropertyCapability 由动态属性名和首个上报值推导能力；power 与 brightness 声明对应动作。
 func inferPropertyCapability(name string, value any) (PropertyCapability, string) {
 	switch name {
 	case "temperature":
@@ -490,6 +483,8 @@ func inferPropertyCapability(name string, value any) (PropertyCapability, string
 		return PropertyCapability{Type: "number", Readable: true, Writable: false, Unit: "lux"}, ""
 	case "power":
 		return PropertyCapability{Type: "boolean", Readable: true, Writable: true}, "set_power"
+	case "brightness":
+		return PropertyCapability{Type: "number", Readable: true, Writable: true, Unit: "%"}, "set_brightness"
 	}
 	switch value.(type) {
 	case bool:
@@ -498,6 +493,21 @@ func inferPropertyCapability(name string, value any) (PropertyCapability, string
 		return PropertyCapability{Type: "string", Readable: true, Writable: false}, ""
 	default:
 		return PropertyCapability{Type: "number", Readable: true, Writable: false}, ""
+	}
+}
+
+// upgradeCapabilityProperty adds inferred property support and upgrades existing read-only capabilities.
+func upgradeCapabilityProperty(epCap *EndpointCapability, name string, value any) {
+	if epCap.Properties == nil {
+		epCap.Properties = map[string]PropertyCapability{}
+	}
+	propertyCap, action := inferPropertyCapability(name, value)
+	current, exists := epCap.Properties[name]
+	if !exists || (action != "" && !current.Writable && propertyCap.Writable) {
+		epCap.Properties[name] = propertyCap
+	}
+	if action != "" && propertyCap.Writable && !contains(epCap.Actions, action) {
+		epCap.Actions = append(epCap.Actions, action)
 	}
 }
 

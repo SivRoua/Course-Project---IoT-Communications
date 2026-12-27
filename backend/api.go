@@ -3,10 +3,12 @@ package main
 // api.go —— HTTP 接口层：路由、中间件、各接口处理函数、分页游标与后台清扫器。
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -274,12 +276,73 @@ func (a *API) getDevice(w http.ResponseWriter, r *http.Request) {
 // ---------- 命令 ----------
 
 type createCommandReq struct {
-	Endpoint string `json:"endpoint"`
-	Action   string `json:"action"`
-	Params   struct {
-		Power *bool `json:"power"`
-	} `json:"params"`
-	TimeoutMs *int `json:"timeout_ms"`
+	Endpoint  string          `json:"endpoint"`
+	Action    string          `json:"action"`
+	Params    json.RawMessage `json:"params"`
+	TimeoutMs *int            `json:"timeout_ms"`
+}
+
+type parsedCommandReq struct {
+	Endpoint  string
+	Action    string
+	Params    CommandParams
+	TimeoutMs int
+}
+
+func commandFingerprint(req parsedCommandReq) string {
+	target := ""
+	if req.Params.Power != nil {
+		target = fmt.Sprintf("%t", *req.Params.Power)
+	} else if req.Params.Brightness != nil {
+		target = fmt.Sprintf("%d", *req.Params.Brightness)
+	}
+	return fmt.Sprintf("%s|%s|%s|%d", req.Endpoint, req.Action, target, req.TimeoutMs)
+}
+
+// parseCreateCommandRequest validates command parameters without coercing JSON numbers.
+func parseCreateCommandRequest(body []byte) (parsedCommandReq, string) {
+	var raw createCommandReq
+	dec := json.NewDecoder(strings.NewReader(string(body)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&raw); err != nil {
+		return parsedCommandReq{}, "请求体不是合法 JSON"
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return parsedCommandReq{}, "请求体不是合法 JSON"
+	}
+	if raw.Endpoint == "" {
+		return parsedCommandReq{}, "endpoint 不能为空"
+	}
+	parsed := parsedCommandReq{Endpoint: raw.Endpoint, Action: raw.Action, TimeoutMs: 5000}
+	if raw.TimeoutMs != nil {
+		parsed.TimeoutMs = *raw.TimeoutMs
+		if parsed.TimeoutMs < 100 || parsed.TimeoutMs > 30000 {
+			return parsedCommandReq{}, "timeout_ms 取值范围 100..30000"
+		}
+	}
+	var params map[string]json.RawMessage
+	if len(raw.Params) == 0 || json.Unmarshal(raw.Params, &params) != nil || params == nil {
+		return parsedCommandReq{}, "params 必须是对象"
+	}
+	switch raw.Action {
+	case "set_power":
+		var power bool
+		v, ok := params["power"]
+		if !ok || (string(bytes.TrimSpace(v)) != "true" && string(bytes.TrimSpace(v)) != "false") || json.Unmarshal(v, &power) != nil {
+			return parsedCommandReq{}, "params.power 必填且为 boolean"
+		}
+		parsed.Params.Power = &power
+	case "set_brightness":
+		var brightness int
+		v, ok := params["brightness"]
+		if !ok || len(bytes.TrimSpace(v)) == 0 || bytes.TrimSpace(v)[0] < '0' || bytes.TrimSpace(v)[0] > '9' || json.Unmarshal(v, &brightness) != nil || brightness < 0 || brightness > 100 {
+			return parsedCommandReq{}, "params.brightness 必填且为 0..100 的整数"
+		}
+		parsed.Params.Brightness = &brightness
+	default:
+		return parsedCommandReq{}, "不支持的 action"
+	}
+	return parsed, ""
 }
 
 // createCommand POST /api/v1/devices/{device_id}/commands：校验幂等键、能力与在线状态后落库并发布 MQTT，返回 202。
@@ -293,34 +356,19 @@ func (a *API) createCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req createCommandReq
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<16))
+	if err != nil {
 		writeErr(w, 400, "INVALID_ARGUMENT", "请求体不是合法 JSON")
 		return
 	}
-	if req.Endpoint == "" {
-		writeErr(w, 400, "INVALID_ARGUMENT", "endpoint 不能为空")
+	req, parseErr := parseCreateCommandRequest(body)
+	if parseErr != "" {
+		writeErr(w, 400, "INVALID_ARGUMENT", parseErr)
 		return
-	}
-	if req.Action != "set_power" {
-		writeErr(w, 400, "INVALID_ARGUMENT", "v1 仅支持 action=set_power")
-		return
-	}
-	if req.Params.Power == nil {
-		writeErr(w, 400, "INVALID_ARGUMENT", "params.power 必填且为 boolean")
-		return
-	}
-	timeout := 5000
-	if req.TimeoutMs != nil {
-		timeout = *req.TimeoutMs
-		if timeout < 100 || timeout > 30000 {
-			writeErr(w, 400, "INVALID_ARGUMENT", "timeout_ms 取值范围 100..30000")
-			return
-		}
 	}
 
 	scope := "dev:" + deviceID + "|key:" + key
-	fingerprint := fmt.Sprintf("%s|%s|%t|%d", req.Endpoint, req.Action, *req.Params.Power, timeout)
+	fingerprint := commandFingerprint(req)
 
 	if fp, cmdID, ok, err := a.store.GetIdempotent(scope); err != nil {
 		writeErr(w, 500, "INTERNAL_ERROR", err.Error())
@@ -372,10 +420,10 @@ func (a *API) createCommand(w http.ResponseWriter, r *http.Request) {
 		DeviceID:        dev.DeviceID,
 		Endpoint:        req.Endpoint,
 		Action:          req.Action,
-		Params:          CommandParams{Power: *req.Params.Power},
+		Params:          req.Params,
 		Status:          "queued",
 		IssuedAtMs:      t,
-		ExpiresAtMs:     t + int64(timeout),
+		ExpiresAtMs:     t + int64(req.TimeoutMs),
 		UpdatedAtMs:     t,
 		CommandRevision: 1,
 	}

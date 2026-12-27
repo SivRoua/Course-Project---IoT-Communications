@@ -224,6 +224,9 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .mini-switch.on::after { transform: translateX(14px); }
 .mini-switch:disabled { opacity: .45; cursor: not-allowed; }
 .mini-switch:active:not(:disabled) { transform: scale(.94); }
+.mini-brightness { display: flex; align-items: center; gap: 6px; flex: none; color: var(--muted); font-size: 11px; }
+.mini-brightness input { width: 64px; accent-color: var(--brand); }
+.mini-brightness input:disabled { opacity: .45; }
 
 .item-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .item-name { font-size: 13.5px; font-weight: 560; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -333,6 +336,9 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .control-label { display: block; font-size: 11.5px; color: var(--muted); }
 .control-state { display: block; font-size: 17px; font-weight: 620; color: var(--ink-2); margin-top: 1px; }
 .control-state.on { color: #0b7a3d; }
+.brightness-control { display: grid; grid-template-columns: auto minmax(90px, 150px) 38px; align-items: center; gap: 12px; }
+.brightness-control input { width: 100%; accent-color: var(--brand); }
+.brightness-control strong { font-size: 17px; text-align: right; }
 
 /* 大开关 */
 .switch:active:not(:disabled) { transform: scale(.97); }

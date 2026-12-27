@@ -29,6 +29,12 @@
           </view>
         </view>
 
+        <view wx:elif="{{control.hasBrightness}}" class="brightness-control">
+          <slider min="0" max="100" step="1" value="{{control.value}}" disabled="{{control.disabled}}"
+                  activeColor="#2f6bff" bindchanging="onBrightnessChanging" bindchange="onBrightnessChange" />
+          <text class="brightness-value">{{control.value}}%</text>
+        </view>
+
         <view wx:else class="readout">
           <text class="readout-num">{{control.value}}</text>
           <text class="readout-unit">{{control.unit}}</text>
