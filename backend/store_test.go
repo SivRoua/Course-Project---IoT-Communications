@@ -161,3 +161,21 @@ func TestParseCreateCommandRequest(t *testing.T) {
 		t.Fatalf("fingerprints are not distinct: %q / %q", commandFingerprint(power), commandFingerprint(brightness))
 	}
 }
+
+
+func TestUpgradeCapabilityComboZigbeeDevice(t *testing.T) {
+	ep := EndpointCapability{}
+	upgradeCapabilityProperty(&ep, "temperature", 25.02)
+	upgradeCapabilityProperty(&ep, "humidity", 42.0)
+	upgradeCapabilityProperty(&ep, "illuminance", 47.86)
+	upgradeCapabilityProperty(&ep, "power", false)
+	if len(ep.Properties) != 4 {
+		t.Fatalf("expected 4 properties, got %d", len(ep.Properties))
+	}
+	if !ep.Properties["power"].Writable {
+		t.Fatalf("power must be writable")
+	}
+	if len(ep.Actions) != 1 || ep.Actions[0] != "set_power" {
+		t.Fatalf("expected [set_power], got %v", ep.Actions)
+	}
+}

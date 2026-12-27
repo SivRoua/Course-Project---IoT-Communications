@@ -125,16 +125,37 @@
     var caps = dev.capabilities || {};
     var eps = Object.keys(caps);
     if (!eps.length) return "—";
-    var c = caps[eps[0]] || {};
-    var props = Object.keys(c.properties || {});
-    var actions = c.actions || [];
+    var readable = false, writable = false, actionMap = {}, actions = [];
+    eps.forEach(function (ep) {
+      var c = caps[ep] || {};
+      var props = c.properties || {};
+      Object.keys(props).forEach(function (n) {
+        if (props[n].readable) readable = true;
+        if (props[n].writable) writable = true;
+      });
+      (c.actions || []).forEach(function (a) {
+        if (!actionMap[a]) { actionMap[a] = 1; actions.push(a); }
+      });
+    });
     var bits = [];
-    var readable = props.some(function (n) { return c.properties[n].readable; });
-    var writable = props.some(function (n) { return c.properties[n].writable; });
     if (readable) bits.push("可读");
     if (writable) bits.push("可写");
     if (actions.length) bits.push(actions.map(function (a) { return ACTION_LABEL[a] || a; }).join("、"));
     return bits.join(" · ") || "—";
+  }
+
+  function fmtValue(name, v) {
+    if (v === null || v === undefined) return "—";
+    if (typeof v === "boolean") return v ? "开启" : "关闭";
+    if (typeof v === "number") {
+      if (!isFinite(v)) return "—";
+      if (name === "illuminance") {
+        return v >= 100 ? String(Math.round(v)) : String(Number(v.toFixed(1)));
+      }
+      if (name === "brightness") return String(Math.round(v));
+      return String(Number(v.toFixed(2)));
+    }
+    return String(v);
   }
 
   function unitLabel(u) {
@@ -534,15 +555,23 @@
   function summary(dev) {
     var eps = Object.keys(dev.reported_state || {});
     if (!eps.length) return "";
-    var ep = eps[0];
-    var props = dev.reported_state[ep];
-    var names = Object.keys(props);
-    if (!names.length) return "";
-    var name = names[0];
-    var v = props[name];
-    var cap = (dev.capabilities && dev.capabilities[ep] && dev.capabilities[ep].properties[name]) || {};
-    var text = typeof v === "boolean" ? (v ? "开启" : "关闭") : v + (cap.unit ? " " + unitLabel(cap.unit) : "");
-    return propLabel(name) + " " + text;
+    var parts = [];
+    var order = ["temperature", "humidity", "illuminance", "brightness", "power"];
+    eps.forEach(function (ep) {
+      var props = dev.reported_state[ep] || {};
+      var keys = Object.keys(props).sort(function (a, b) {
+        var ia = order.indexOf(a), ib = order.indexOf(b);
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+      });
+      keys.forEach(function (name) {
+        if (parts.length >= 2) return;
+        var v = props[name];
+        var cap = (dev.capabilities && dev.capabilities[ep] && dev.capabilities[ep].properties[name]) || {};
+        var unit = cap.unit ? " " + unitLabel(cap.unit) : "";
+        parts.push(propLabel(name) + " " + fmtValue(name, v) + unit);
+      });
+    });
+    return parts.join(" · ");
   }
 
   function renderDevices() {
@@ -586,7 +615,7 @@
       return {
         kind: "readout",
         label: (name ? propLabel(name) : "状态") + (ep ? " · 端点 " + ep : ""),
-        value: name ? String(props[name]) : "—",
+        value: name ? fmtValue(name, props[name]) : "—",
         unit: unitLabel(cap.unit || "")
       };
     }
@@ -701,16 +730,25 @@
         if (c.kind !== "switch" || c.disabled) return;
         sendCommand(d.device_id, c.ep, c.name, c.action, !c.on);
       });
+      $("#heroControl").addEventListener("pointerdown", function (e) {
+        if (e.target.id !== "brightnessRange") return;
+        clearTimeout(state._heroDragTimer);
+        state.brightnessDragging = true;
+      });
       $("#heroControl").addEventListener("input", function (e) {
         if (e.target.id !== "brightnessRange") return;
+        clearTimeout(state._heroDragTimer);
         state.brightnessDragging = true;
         $("#brightnessValue").textContent = e.target.value + "%";
       });
       $("#heroControl").addEventListener("change", function (e) {
         if (e.target.id !== "brightnessRange") return;
+        clearTimeout(state._heroDragTimer);
+        var nextVal = Number(e.target.value);
         state.brightnessDragging = false;
         var d = findDevice(state.selected), c = d && buildControl(d);
-        if (c && c.kind === "brightness" && !c.disabled) sendCommand(d.device_id, c.ep, c.name, c.action, Number(e.target.value));
+        if (c && c.kind === "brightness" && !c.disabled) sendCommand(d.device_id, c.ep, c.name, c.action, nextVal);
+        else renderDetail();
       });
 
       host.classList.remove("enter");
@@ -766,7 +804,7 @@
 
   function eventText(e) {
     if (e.type === "property_reported") {
-      return "端点 " + e.data.endpoint + " · " + propLabel(e.data.property) + " = " + e.data.value;
+      return "端点 " + e.data.endpoint + " · " + propLabel(e.data.property) + " = " + fmtValue(e.data.property, e.data.value);
     }
     if (e.type === "device_presence") return e.data.online ? "设备上线" : "设备离线";
     if (e.type === "alarm") return (e.data.code || "") + " " + (e.data.message || "");
@@ -795,7 +833,7 @@
         var cap = (dev.capabilities && dev.capabilities[ep] && dev.capabilities[ep].properties[name]) || {};
         states.push(
           '<div class="state"><div class="state-k"><span>' + esc(propLabel(name)) + '</span><span>端点 ' + esc(ep) + '</span></div>' +
-          '<div class="state-v">' + esc(String(props[name])) + (cap.unit ? " " + unitLabel(cap.unit) : "") + '</div></div>'
+          '<div class="state-v">' + esc(fmtValue(name, props[name])) + (cap.unit ? " " + unitLabel(cap.unit) : "") + '</div></div>'
         );
       });
     });
@@ -927,31 +965,61 @@
     if (item) selectDevice(item.getAttribute("data-dev"));
   });
   $("#devList").addEventListener("pointerdown", function (e) {
-    if (e.target.closest("[data-brightness]")) state.brightnessListDragging = true;
+    if (e.target.closest("[data-brightness]")) {
+      clearTimeout(state._listDragTimer);
+      state.brightnessListDragging = true;
+    }
   });
   window.addEventListener("pointerup", function () {
-    if (!state.brightnessListDragging) return;
-    state.brightnessListDragging = false;
-    renderDevices();
+    if (state.brightnessListDragging) {
+      // pointerup 早于 change 触发：延迟释放，避免在 sendCommand 写入 state.pending 前把滑条弹回旧值
+      clearTimeout(state._listDragTimer);
+      state._listDragTimer = setTimeout(function () {
+        if (!state.brightnessListDragging) return;
+        state.brightnessListDragging = false;
+        renderDevices();
+      }, 80);
+    }
+    if (state.brightnessDragging) {
+      clearTimeout(state._heroDragTimer);
+      state._heroDragTimer = setTimeout(function () {
+        if (!state.brightnessDragging) return;
+        state.brightnessDragging = false;
+        renderDetail();
+      }, 80);
+    }
   });
   window.addEventListener("pointercancel", function () {
-    if (!state.brightnessListDragging) return;
-    state.brightnessListDragging = false;
-    renderDevices();
+    clearTimeout(state._listDragTimer);
+    clearTimeout(state._heroDragTimer);
+    if (state.brightnessListDragging) {
+      state.brightnessListDragging = false;
+      renderDevices();
+    }
+    if (state.brightnessDragging) {
+      state.brightnessDragging = false;
+      renderDetail();
+    }
   });
   $("#devList").addEventListener("input", function (e) {
     var range = e.target.closest("[data-brightness]");
     if (!range) return;
     e.stopPropagation();
+    clearTimeout(state._listDragTimer);
+    state.brightnessListDragging = true;
     range.parentNode.querySelector("span").textContent = range.value + "%";
   });
   $("#devList").addEventListener("change", function (e) {
     var range = e.target.closest("[data-brightness]");
     if (!range) return;
     e.stopPropagation();
+    clearTimeout(state._listDragTimer);
+    var nextVal = Number(range.value);
+    state.brightnessListDragging = false;
     var d = findDevice(range.getAttribute("data-brightness"));
     var c = d && buildControl(d);
-    if (c && c.kind === "brightness" && !c.disabled) sendCommand(d.device_id, c.ep, c.name, c.action, Number(range.value));
+    if (c && c.kind === "brightness" && !c.disabled) sendCommand(d.device_id, c.ep, c.name, c.action, nextVal);
+    else renderDevices();
   });
 
   $("#statEvtCard").addEventListener("click", openEvents);

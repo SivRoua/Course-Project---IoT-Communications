@@ -169,6 +169,21 @@ func (s *Store) Seed() error {
 	return nil
 }
 
+// PruneDemoSeed 清理未产生过真实上报的旧演示预置数据（避免已有库残留模拟网关/设备）。
+func (s *Store) PruneDemoSeed() error {
+	if _, err := s.db.Exec(
+		`DELETE FROM devices WHERE device_id IN ('actuator_01','sensor_01','sensor_02') AND last_seen_at_ms IS NULL AND state_revision = 0`,
+	); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(
+		`DELETE FROM gateways WHERE gateway_id IN ('gw_01','gw_02') AND last_seen_at_ms IS NULL AND state_revision = 0`,
+	); err != nil {
+		return err
+	}
+	return nil
+}
+
 // ---------------- 网关 ----------------
 
 // ListGateways 按 gateway_id 排序分页查询网关。
@@ -397,7 +412,7 @@ func (s *Store) ApplyEvent(ev *Event) (*Device, error) {
 
 		// 契约：按 (boot_counter, seq) 排序，旧顺序不能覆盖当前状态
 		res, err := s.db.Exec(
-			`UPDATE devices SET reported_state=?, capabilities=?, last_seen_at_ms=?, state_revision=state_revision+1,
+			`UPDATE devices SET online=1, reported_state=?, capabilities=?, last_seen_at_ms=?, state_revision=state_revision+1,
 			 last_boot_counter=?, last_seq=?
 			 WHERE device_id=? AND (last_boot_counter < ? OR (last_boot_counter=? AND last_seq < ?))`,
 			string(stateRaw), string(capsRaw), ev.ReceivedAtMs, ev.BootCounter, ev.Seq, ev.DeviceID,
@@ -635,6 +650,10 @@ func (s *Store) UpdateCommandStatus(cmdID, status string, rep *CommandState, eb 
 		row := s.db.QueryRow(`SELECT `+commandCols+` FROM commands WHERE command_id=?`, cmdID)
 		return scanCommand(row)
 	}()
+	if errors.Is(err, sql.ErrNoRows) {
+		log.Printf("忽略未知 command_id=%s 的回执（可能来自本地局域网或本地规则）", cmdID)
+		return nil, false, nil
+	}
 	if err != nil {
 		return nil, false, err
 	}

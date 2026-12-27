@@ -20,6 +20,7 @@ type Config struct {
 	Token       string
 	CORSOrigins string
 	WebDir      string
+	SeedDemo    bool
 }
 
 // env 读取环境变量，未设置时返回默认值 def。
@@ -42,6 +43,7 @@ func loadConfig() Config {
 		Token:       env("TG_TOKEN", "tinygate-demo-token"),
 		CORSOrigins: env("TG_CORS", "*"),
 		WebDir:      env("TG_WEB_DIR", "web"),
+		SeedDemo:    env("TG_SEED_DEMO", "") == "1",
 	}
 }
 
