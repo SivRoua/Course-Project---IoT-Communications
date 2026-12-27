@@ -522,11 +522,11 @@
     var el = $("#gwList");
     if (!state.gateways.length) { el.innerHTML = '<div class="empty">暂无网关</div>'; return; }
     var html = state.gateways.map(function (g) {
-      return '<div class="item">' +
+      return '<div class="item"><div class="item-main">' +
         '<div class="item-row"><span class="item-name"><i class="dot' + (g.online ? " on" : "") + '"></i>' + esc(g.name) + '</span></div>' +
-        '<div class="item-sub"><span>' + esc(g.gateway_id) + '</span><span>固件 ' + esc(g.firmware_version) + '</span></div>' +
-        '<div class="item-sub"><span>心跳 ' + fmtAgo(g.last_seen_at_ms) + '</span></div>' +
-        '</div>';
+        '<div class="item-sub"><span>' + esc(g.gateway_id) + '</span><span>固件 ' + esc(g.firmware_version || "—") + '</span></div>' +
+        '<div class="item-sub"><span>心跳 ' + fmtAgo(g.last_seen_at_ms) + '</span><span>' + (g.online ? "在线" : "离线") + '</span></div>' +
+        '</div></div>';
     }).join("");
     if (html !== state._gwHtml) { state._gwHtml = html; el.innerHTML = html; }
   }

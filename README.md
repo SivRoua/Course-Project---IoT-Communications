@@ -85,3 +85,4 @@ WS   /api/v1/ws
   - 修复亮度滑块松手后 `100% -> 目标值` 视觉回弹问题。
   - 统一 `fmtValue()` 格式化浮点读数与开关状态（`开启/关闭`），多端点 `capsText()` 聚合能力展示。
 - **验证**：`go vet ./...` 与 `go test ./...`（6/6）通过，`node --check web/app.js` 通过，已在局域网暂存环境与 TinyGate 网关 / BLE S3 / Zigbee C6 实机联调通过。
+- 修复桌面端左侧栏与右侧详情区重叠遮盖（`.side` / `.panel` / `.list` / `.item` / `.detail` 补齐 `min-width: 0` 与 `overflow: hidden` 约束）。
