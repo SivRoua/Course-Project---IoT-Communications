@@ -531,25 +531,48 @@
     if (html !== state._gwHtml) { state._gwHtml = html; el.innerHTML = html; }
   }
 
-  function primaryProp(dev) {
+  function allWritableProps(dev) {
     var caps = dev.capabilities || {};
-    var eps = Object.keys(caps);
+    var eps = Object.keys(caps).sort();
+    var out = [];
     for (var i = 0; i < eps.length; i++) {
       var ep = eps[i];
       var props = (caps[ep] && caps[ep].properties) || {};
+      var actions = (caps[ep] && caps[ep].actions) || [];
       var names = Object.keys(props);
       for (var j = 0; j < names.length; j++) {
         var p = props[names[j]];
-        var actions = (caps[ep].actions || []);
-        if (p.writable && names[j] === "power" && p.type === "boolean" && actions.indexOf("set_power") >= 0) {
-          return { ep: ep, name: names[j], action: "set_power" };
-        }
         if (p.writable && names[j] === "brightness" && actions.indexOf("set_brightness") >= 0) {
-          return { ep: ep, name: names[j], action: "set_brightness" };
+          out.push({ ep: ep, name: names[j], action: "set_brightness" });
+        }
+        if (p.writable && names[j] === "power" && p.type === "boolean" && actions.indexOf("set_power") >= 0) {
+          out.push({ ep: ep, name: names[j], action: "set_power" });
         }
       }
     }
-    return null;
+    return out;
+  }
+
+  function primaryProp(dev) {
+    var all = allWritableProps(dev);
+    return all.length ? all[0] : null;
+  }
+
+  function secondaryControls(dev) {
+    var all = allWritableProps(dev);
+    if (all.length <= 1) return [];
+    return all.slice(1).map(function (target) {
+      var actual = dev.reported_state && dev.reported_state[target.ep]
+        ? dev.reported_state[target.ep][target.name] : false;
+      var pending = pendingOf(dev.device_id, target.ep, target.name);
+      var on = pending ? !!pending.value : !!actual;
+      var disabled = !!pending || !dev.online;
+      var label = target.name === "power" && dev.protocol === "ble" && target.ep === "2"
+        ? "蜂鸣器 · 端点 2"
+        : (propLabel(target.name) + " · 端点 " + target.ep);
+      var stateText = !dev.online ? "设备离线" : (pending ? "下发中…" : (on ? "已开启" : "已关闭"));
+      return { ep: target.ep, name: target.name, action: target.action, on: on, disabled: disabled, label: label, stateText: stateText };
+    });
   }
 
   function summary(dev) {
@@ -722,6 +745,18 @@
       });
 
       // 事件委托：开关重建后仍然有效
+      $("#detailRest").addEventListener("click", function (e) {
+        var btn = e.target.closest("[data-extra-toggle]");
+        if (!btn || btn.disabled) return;
+        var d = findDevice(state.selected);
+        if (!d || !d.online) return;
+        var ep = btn.getAttribute("data-extra-toggle");
+        var prop = btn.getAttribute("data-extra-prop");
+        var action = btn.getAttribute("data-extra-action");
+        var curOn = btn.getAttribute("data-extra-on") === "1";
+        sendCommand(d.device_id, ep, prop, action, !curOn);
+      });
+
       $("#heroControl").addEventListener("click", function (e) {
         if (!e.target.closest("#btnSwitch")) return;
         var d = findDevice(state.selected);
@@ -872,7 +907,23 @@
         '</div>';
     }).join("");
 
+    var extras = secondaryControls(dev);
+    var extraCard = extras.length
+      ? '<section class="card"><h3>扩展控制 <span class="hint">多端点独立执行器</span></h3>' +
+        extras.map(function (c) {
+          return '<div class="extra-ctrl">' +
+            '<div class="control-text"><span class="control-label">' + esc(c.label) + '</span>' +
+            '<span class="control-state' + (c.on ? " on" : "") + '">' + esc(c.stateText) + '</span></div>' +
+            '<button class="switch' + (c.on ? " on" : "") + '" data-extra-toggle="' + esc(c.ep) + '"' +
+            ' data-extra-prop="' + esc(c.name) + '" data-extra-action="' + esc(c.action) + '"' +
+            ' data-extra-on="' + (c.on ? "1" : "0") + '"' +
+            (c.disabled ? " disabled" : "") + ' aria-label="切换 ' + esc(c.label) + '"></button>' +
+          '</div>';
+        }).join("") + '</section>'
+      : "";
+
     var restHtml =
+      extraCard +
       '<section class="card"><h3>设备信息 <span class="hint">来自 capabilities 声明</span></h3>' +
         '<div class="info">' + infoHtml + '</div></section>' +
       '<section class="card"><h3>实际状态 <span class="hint">设备反馈值</span></h3>' +

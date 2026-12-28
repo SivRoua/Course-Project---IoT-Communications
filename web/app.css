@@ -605,3 +605,5 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
     transition: none !important;
   }
 }
+
+.extra-ctrl { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 6px 2px; }
