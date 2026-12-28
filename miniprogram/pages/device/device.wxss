@@ -215,3 +215,11 @@
   font-size: 24rpx;
   color: #5b6472;
 }
+.brightness-control {
+  display: flex;
+  align-items: center;
+  width: 52%;
+  gap: 12rpx;
+}
+.brightness-control slider { flex: 1; margin: 0; }
+.brightness-value { width: 66rpx; text-align: right; font-size: 26rpx; font-weight: 600; }

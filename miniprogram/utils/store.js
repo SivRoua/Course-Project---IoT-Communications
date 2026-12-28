@@ -216,7 +216,7 @@ function watchCommand(id) {
   pollTimers[id] = setTimeout(tick, 1200);
 }
 
-function sendPower(deviceId, endpoint, property, next) {
+function sendValue(deviceId, endpoint, property, action, next) {
   var key = pendingKey(deviceId, endpoint, property);
 
   // 已有命令在途，忽略重复点击
@@ -238,8 +238,8 @@ function sendPower(deviceId, endpoint, property, next) {
 
   return api.createCommand(deviceId, {
     endpoint: endpoint,
-    action: "set_power",
-    params: { power: next },
+    action: action,
+    params: action === "set_power" ? { power: next } : { brightness: next },
     timeout_ms: 5000
   }, idemKey).then(function (res) {
     var cmd = res.data;
@@ -263,6 +263,14 @@ function sendPower(deviceId, endpoint, property, next) {
     emit();
     throw err;
   });
+}
+
+function sendPower(deviceId, endpoint, property, next) {
+  return sendValue(deviceId, endpoint, property, "set_power", next);
+}
+
+function sendBrightness(deviceId, endpoint, property, next) {
+  return sendValue(deviceId, endpoint, property, "set_brightness", next);
 }
 
 /* ---------------- 实时通知 ---------------- */
@@ -309,6 +317,7 @@ module.exports = {
   findDevice: findDevice,
   refreshDevice: refreshDevice,
   sendPower: sendPower,
+  sendBrightness: sendBrightness,
   pendingOf: pendingOf,
   onNotification: onNotification,
   setWsStatus: setWsStatus,

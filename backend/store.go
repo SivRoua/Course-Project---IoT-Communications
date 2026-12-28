@@ -169,6 +169,21 @@ func (s *Store) Seed() error {
 	return nil
 }
 
+// PruneDemoSeed 清理未产生过真实上报的旧演示预置数据（避免已有库残留模拟网关/设备）。
+func (s *Store) PruneDemoSeed() error {
+	if _, err := s.db.Exec(
+		`DELETE FROM devices WHERE device_id IN ('actuator_01','sensor_01','sensor_02') AND last_seen_at_ms IS NULL AND state_revision = 0`,
+	); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(
+		`DELETE FROM gateways WHERE gateway_id IN ('gw_01','gw_02') AND last_seen_at_ms IS NULL AND state_revision = 0`,
+	); err != nil {
+		return err
+	}
+	return nil
+}
+
 // ---------------- 网关 ----------------
 
 // ListGateways 按 gateway_id 排序分页查询网关。
@@ -391,19 +406,13 @@ func (s *Store) ApplyEvent(ev *Event) (*Device, error) {
 		if epCap.Properties == nil {
 			epCap.Properties = map[string]PropertyCapability{}
 		}
-		if _, exists := epCap.Properties[prop]; !exists {
-			propertyCap, action := inferPropertyCapability(prop, val)
-			epCap.Properties[prop] = propertyCap
-			if action != "" && !contains(epCap.Actions, action) {
-				epCap.Actions = append(epCap.Actions, action)
-			}
-		}
+		upgradeCapabilityProperty(&epCap, prop, val)
 		caps[ep] = epCap
 		capsRaw, _ := json.Marshal(caps)
 
 		// 契约：按 (boot_counter, seq) 排序，旧顺序不能覆盖当前状态
 		res, err := s.db.Exec(
-			`UPDATE devices SET reported_state=?, capabilities=?, last_seen_at_ms=?, state_revision=state_revision+1,
+			`UPDATE devices SET online=1, reported_state=?, capabilities=?, last_seen_at_ms=?, state_revision=state_revision+1,
 			 last_boot_counter=?, last_seq=?
 			 WHERE device_id=? AND (last_boot_counter < ? OR (last_boot_counter=? AND last_seq < ?))`,
 			string(stateRaw), string(capsRaw), ev.ReceivedAtMs, ev.BootCounter, ev.Seq, ev.DeviceID,
@@ -478,8 +487,7 @@ func edgeDeviceName(deviceID, protocol string) string {
 	}
 }
 
-// inferPropertyCapability 由动态属性名和首个上报值推导只读能力；仅 power 属性
-// 声明 set_power，其余动作保持未授权。
+// inferPropertyCapability 由动态属性名和首个上报值推导能力；power 与 brightness 声明对应动作。
 func inferPropertyCapability(name string, value any) (PropertyCapability, string) {
 	switch name {
 	case "temperature":
@@ -490,6 +498,8 @@ func inferPropertyCapability(name string, value any) (PropertyCapability, string
 		return PropertyCapability{Type: "number", Readable: true, Writable: false, Unit: "lux"}, ""
 	case "power":
 		return PropertyCapability{Type: "boolean", Readable: true, Writable: true}, "set_power"
+	case "brightness":
+		return PropertyCapability{Type: "number", Readable: true, Writable: true, Unit: "%"}, "set_brightness"
 	}
 	switch value.(type) {
 	case bool:
@@ -498,6 +508,21 @@ func inferPropertyCapability(name string, value any) (PropertyCapability, string
 		return PropertyCapability{Type: "string", Readable: true, Writable: false}, ""
 	default:
 		return PropertyCapability{Type: "number", Readable: true, Writable: false}, ""
+	}
+}
+
+// upgradeCapabilityProperty adds inferred property support and upgrades existing read-only capabilities.
+func upgradeCapabilityProperty(epCap *EndpointCapability, name string, value any) {
+	if epCap.Properties == nil {
+		epCap.Properties = map[string]PropertyCapability{}
+	}
+	propertyCap, action := inferPropertyCapability(name, value)
+	current, exists := epCap.Properties[name]
+	if !exists || (action != "" && !current.Writable && propertyCap.Writable) {
+		epCap.Properties[name] = propertyCap
+	}
+	if action != "" && propertyCap.Writable && !contains(epCap.Actions, action) {
+		epCap.Actions = append(epCap.Actions, action)
 	}
 }
 
@@ -625,6 +650,10 @@ func (s *Store) UpdateCommandStatus(cmdID, status string, rep *CommandState, eb 
 		row := s.db.QueryRow(`SELECT `+commandCols+` FROM commands WHERE command_id=?`, cmdID)
 		return scanCommand(row)
 	}()
+	if errors.Is(err, sql.ErrNoRows) {
+		log.Printf("忽略未知 command_id=%s 的回执（可能来自本地局域网或本地规则）", cmdID)
+		return nil, false, nil
+	}
 	if err != nil {
 		return nil, false, err
 	}

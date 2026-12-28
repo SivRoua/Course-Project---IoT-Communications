@@ -61,11 +61,18 @@ function eventText(e) {
   return JSON.stringify(d);
 }
 
+function commandText(c) {
+  if (c.action === "set_brightness") return "亮度 → " + c.params.brightness + "% · endpoint " + c.endpoint;
+  if (c.action === "set_power") return "电源 → " + (c.params.power ? "开" : "关") + " · endpoint " + c.endpoint;
+  return c.action + " · endpoint " + c.endpoint;
+}
+
 module.exports = {
   fmtTime: fmtTime,
   fmtAgo: fmtAgo,
   unitLabel: unitLabel,
   uuid: uuid,
   keyValue: keyValue,
-  eventText: eventText
+  eventText: eventText,
+  commandText: commandText
 };

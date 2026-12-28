@@ -72,3 +72,17 @@ POST /api/v1/devices/{id}/commands
 GET  /api/v1/commands/{id}
 WS   /api/v1/ws
 ```
+
+## 2026-12-27 更新说明
+
+- **BLE 调光与 Zigbee 开关统一控制**：
+  - 后端 `backend/store.go` / `api.go` / `models.go` 与网页端 `web/app.js` 支持 `brightness` 属性推断与 `set_brightness`（0–100）动作，兼容复合 Zigbee 设备（传感器 + `power`/`set_power` 同端点）。
+- **真实设备展示与稳定性修复**：
+  - `TG_SEED_DEMO=1` 改为显式开启演示种子数据（默认关闭并清理遗留演示设备，仅展示真实上报的网关与子设备）。
+  - 实时 `property_reported`（`replayed=false`）事件自动置设备为 `online=1`，避免重连补传后设备长时间显示离线。
+  - `UpdateCommandStatus` 对未知 `command_id`（如网关局域网或本地规则命令）优雅忽略而非报错。
+- **Web 控制台体验优化**：
+  - 修复亮度滑块松手后 `100% -> 目标值` 视觉回弹问题。
+  - 统一 `fmtValue()` 格式化浮点读数与开关状态（`开启/关闭`），多端点 `capsText()` 聚合能力展示。
+- **验证**：`go vet ./...` 与 `go test ./...`（6/6）通过，`node --check web/app.js` 通过，已在局域网暂存环境与 TinyGate 网关 / BLE S3 / Zigbee C6 实机联调通过。
+- 修复桌面端左侧栏与右侧详情区重叠遮盖（`.side` / `.panel` / `.list` / `.item` / `.detail` 补齐 `min-width: 0` 与 `overflow: hidden` 约束）。

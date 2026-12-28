@@ -50,11 +50,13 @@ type ErrorBody struct {
 // ---------- 命令 ----------
 
 type CommandParams struct {
-	Power bool `json:"power"`
+	Power      *bool `json:"power,omitempty"`
+	Brightness *int  `json:"brightness,omitempty"`
 }
 
 type CommandState struct {
-	Power bool `json:"power"`
+	Power      *bool `json:"power,omitempty"`
+	Brightness *int  `json:"brightness,omitempty"`
 }
 
 type CommandRequest struct {

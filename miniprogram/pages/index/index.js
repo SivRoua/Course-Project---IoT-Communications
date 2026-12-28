@@ -79,11 +79,20 @@ Page({
       }),
       devices: s.devices.map(function (d) {
         var kv = fmt.keyValue(d);
+        var actuator = false;
+        Object.keys(d.capabilities || {}).some(function (ep) {
+          var cap = d.capabilities[ep] || {};
+          var props = cap.properties || {};
+          if (props.power && props.power.writable && (cap.actions || []).indexOf("set_power") >= 0) actuator = true;
+          if (props.brightness && props.brightness.writable && (cap.actions || []).indexOf("set_brightness") >= 0) actuator = true;
+          return actuator;
+        });
         return {
           id: d.device_id,
           name: d.name,
           online: d.online,
           proto: d.protocol,
+          kind: actuator ? "执行器" : "传感器",
           keyText: kv ? kv.name + " " + kv.text : "",
           ago: fmt.fmtAgo(d.last_seen_at_ms)
         };

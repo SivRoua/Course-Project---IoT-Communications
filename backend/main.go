@@ -26,8 +26,12 @@ func main() {
 	if err := store.Migrate(); err != nil {
 		log.Fatalf("初始化表结构失败: %v", err)
 	}
-	if err := store.Seed(); err != nil {
-		log.Printf("预置设备目录失败: %v", err)
+	if cfg.SeedDemo {
+		if err := store.Seed(); err != nil {
+			log.Printf("预置演示设备目录失败: %v", err)
+		}
+	} else if err := store.PruneDemoSeed(); err != nil {
+		log.Printf("清理未使用的演示设备失败: %v", err)
 	}
 
 	hub := NewHub(cfg.Token)
