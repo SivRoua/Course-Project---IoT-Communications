@@ -522,7 +522,7 @@
     var el = $("#gwList");
     if (!state.gateways.length) { el.innerHTML = '<div class="empty">暂无网关</div>'; return; }
     var html = state.gateways.map(function (g) {
-      return '<div class="item"><div class="item-main">' +
+      return '<div class="item gw-item"><div class="item-main">' +
         '<div class="item-row"><span class="item-name"><i class="dot' + (g.online ? " on" : "") + '"></i>' + esc(g.name) + '</span></div>' +
         '<div class="item-sub"><span>' + esc(g.gateway_id) + '</span><span>固件 ' + esc(g.firmware_version || "—") + '</span></div>' +
         '<div class="item-sub"><span>心跳 ' + fmtAgo(g.last_seen_at_ms) + '</span><span>' + (g.online ? "在线" : "离线") + '</span></div>' +
@@ -629,7 +629,7 @@
             (ex.disabled ? " disabled" : "") + ' title="' + esc(ex.stateText) + '" aria-label="切换 ' + esc(shortLabel) + '"></button></div>'
           );
         });
-        return '<div class="item has-multi' + (state.selected === d.device_id ? " active" : "") +
+        return '<div class="item dev-item has-multi' + (state.selected === d.device_id ? " active" : "") +
             (d.online ? "" : " offline") + '" data-dev="' + esc(d.device_id) + '">' +
           '<div class="item-head">' +
             '<span class="dev-icon ' + kind.key + '">' + iconOf(kind) + '</span>' +
@@ -649,7 +649,7 @@
         : (ctrl.kind === "brightness"
           ? '<label class="mini-brightness"><input type="range" min="0" max="100" step="1" value="' + esc(ctrl.value) + '" data-brightness="' + esc(d.device_id) + '"' + (ctrl.disabled ? " disabled" : "") + '><span>' + esc(ctrl.value) + '%</span></label>'
           : "");
-      return '<div class="item' + (state.selected === d.device_id ? " active" : "") +
+      return '<div class="item dev-item' + (state.selected === d.device_id ? " active" : "") +
           (d.online ? "" : " offline") + '" data-dev="' + esc(d.device_id) + '">' +
         '<span class="dev-icon ' + kind.key + '">' + iconOf(kind) + '</span>' +
         '<div class="item-main">' +
