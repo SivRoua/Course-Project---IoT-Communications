@@ -606,6 +606,43 @@
       var kind = kindOf(d);
       var sum = summary(d);
       var ctrl = buildControl(d);
+      var extras = secondaryControls(d);
+      if (extras.length) {
+        var rows = [];
+        if (ctrl.kind === "brightness") {
+          rows.push(
+            '<div class="item-ctrl-row"><span class="item-ctrl-label">LED 亮度</span>' +
+            '<label class="mini-brightness wide"><input type="range" min="0" max="100" step="1" value="' + esc(ctrl.value) + '" data-brightness="' + esc(d.device_id) + '"' + (ctrl.disabled ? " disabled" : "") + '><span>' + esc(ctrl.value) + '%</span></label></div>'
+          );
+        } else if (ctrl.kind === "switch") {
+          rows.push(
+            '<div class="item-ctrl-row"><span class="item-ctrl-label">' + esc(ctrl.label) + '</span>' +
+            '<button class="mini-switch' + (ctrl.on ? " on" : "") + '" data-toggle="' + esc(d.device_id) + '"' + (ctrl.disabled ? " disabled" : "") + ' title="' + esc(ctrl.stateText) + '"></button></div>'
+          );
+        }
+        extras.forEach(function (ex) {
+          var shortLabel = ex.name === "power" && d.protocol === "ble" && ex.ep === "2" ? "蜂鸣器" : propLabel(ex.name);
+          rows.push(
+            '<div class="item-ctrl-row"><span class="item-ctrl-label">' + esc(shortLabel) + '</span>' +
+            '<button class="mini-switch' + (ex.on ? " on" : "") + '" data-list-extra-toggle="' + esc(d.device_id) + '"' +
+            ' data-ep="' + esc(ex.ep) + '" data-prop="' + esc(ex.name) + '" data-action="' + esc(ex.action) + '" data-on="' + (ex.on ? "1" : "0") + '"' +
+            (ex.disabled ? " disabled" : "") + ' title="' + esc(ex.stateText) + '" aria-label="切换 ' + esc(shortLabel) + '"></button></div>'
+          );
+        });
+        return '<div class="item has-multi' + (state.selected === d.device_id ? " active" : "") +
+            (d.online ? "" : " offline") + '" data-dev="' + esc(d.device_id) + '">' +
+          '<div class="item-head">' +
+            '<span class="dev-icon ' + kind.key + '">' + iconOf(kind) + '</span>' +
+            '<div class="item-main">' +
+              '<div class="item-row"><span class="item-name"><i class="dot' + (d.online ? " on" : "") + '"></i>' + esc(d.name) + '</span>' +
+              '<span class="tag ' + esc(d.protocol) + '">' + esc(protoLabel(d.protocol)) + '</span></div>' +
+              '<div class="item-sub"><span>' + esc(kind.label + (sum ? " · " + sum : "")) + '</span>' +
+              '<span>' + (d.online ? fmtAgo(d.last_seen_at_ms) : "离线") + '</span></div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="item-controls">' + rows.join("") + '</div>' +
+          '</div>';
+      }
       var sw = ctrl.kind === "switch"
         ? '<button class="mini-switch' + (ctrl.on ? " on" : "") + '" data-toggle="' + esc(d.device_id) + '"' +
           (ctrl.disabled ? " disabled" : "") + ' title="' + esc(ctrl.stateText) + '" aria-label="切换 ' + esc(d.name) + ' 开关"></button>'
@@ -1001,7 +1038,21 @@
   /* ---------------- 事件绑定 ---------------- */
 
   $("#devList").addEventListener("click", function (e) {
-    if (e.target.closest("[data-brightness]")) { e.stopPropagation(); return; }
+    if (e.target.closest("[data-brightness]") || e.target.closest(".mini-brightness")) { e.stopPropagation(); return; }
+    var exBtn = e.target.closest("[data-list-extra-toggle]");
+    if (exBtn) {
+      e.stopPropagation();
+      if (exBtn.disabled) return;
+      var d = findDevice(exBtn.getAttribute("data-list-extra-toggle"));
+      if (!d || !d.online) return;
+      var ep = exBtn.getAttribute("data-ep");
+      var prop = exBtn.getAttribute("data-prop");
+      var action = exBtn.getAttribute("data-action");
+      var curOn = exBtn.getAttribute("data-on") === "1";
+      sendCommand(d.device_id, ep, prop, action, !curOn);
+      return;
+    }
+    if (e.target.closest(".item-controls")) { e.stopPropagation(); return; }
     var sw = e.target.closest("[data-toggle]");
     if (sw) {
       e.stopPropagation();
